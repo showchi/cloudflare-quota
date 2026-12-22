@@ -8,17 +8,21 @@ public enum CloudflareAPIError: Error, Equatable, LocalizedError {
     case incompleteUsage
 
     public var errorDescription: String? {
+        localizedDescription(language: .system)
+    }
+
+    public func localizedDescription(language: AppLanguage) -> String {
         switch self {
         case .invalidResponse:
-            L10n.text(.invalidResponse)
+            L10n.text(.invalidResponse, language: language)
         case .httpStatus(let code):
-            L10n.format(.httpFailed, code)
+            L10n.format(.httpFailed, code, language: language)
         case .api(let messages):
-            messages.joined(separator: L10n.text(.messageSeparator))
+            messages.joined(separator: L10n.text(.messageSeparator, language: language))
         case .emptyAccountList:
-            L10n.text(.emptyAccountList)
+            L10n.text(.emptyAccountList, language: language)
         case .incompleteUsage:
-            L10n.text(.incompleteUsage)
+            L10n.text(.incompleteUsage, language: language)
         }
     }
 }
@@ -26,22 +30,26 @@ public enum CloudflareAPIError: Error, Equatable, LocalizedError {
 public struct CloudflareAPI: Sendable {
     public static let restBase = URL(string: "https://api.cloudflare.com/client/v4")!
     public static let graphqlURL = restBase.appendingPathComponent("graphql")
+    public static let defaultRequestTimeout: TimeInterval = 20
 
     public var session: URLSession
     public var restBase: URL
     public var graphqlURL: URL
     public var language: AppLanguage
+    public var requestTimeout: TimeInterval
 
     public init(
         session: URLSession = .shared,
         restBase: URL = CloudflareAPI.restBase,
         graphqlURL: URL = CloudflareAPI.graphqlURL,
-        language: AppLanguage = .system
+        language: AppLanguage = .system,
+        requestTimeout: TimeInterval = CloudflareAPI.defaultRequestTimeout
     ) {
         self.session = session
         self.restBase = restBase
         self.graphqlURL = graphqlURL
         self.language = language
+        self.requestTimeout = requestTimeout
     }
 
     public func listAccounts(token: String) async throws -> [CloudflareAccount] {
@@ -163,13 +171,13 @@ public struct CloudflareAPI: Sendable {
     }
 
     private func get(url: URL, token: String) async throws -> Data {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: requestTimeout)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         return try await send(request)
     }
 
     private func post<Body: Encodable>(url: URL, token: String, body: Body) async throws -> Data {
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, timeoutInterval: requestTimeout)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -183,9 +191,25 @@ public struct CloudflareAPI: Sendable {
             throw CloudflareAPIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
+            if let messages = Self.errorMessages(from: data, language: language) {
+                throw CloudflareAPIError.api(messages)
+            }
             throw CloudflareAPIError.httpStatus(http.statusCode)
         }
         return data
+    }
+
+    private static func errorMessages(from data: Data, language: AppLanguage) -> [String]? {
+        if let rest = try? JSONDecoder().decode(RESTErrorEnvelope.self, from: data) {
+            let messages = (rest.errors ?? []).map { $0.text(language: language) }.filter { !$0.isEmpty }
+            if !messages.isEmpty { return messages }
+        }
+        if let graphql = try? JSONDecoder().decode(GraphQLEnvelope.self, from: data),
+           let errors = graphql.errors {
+            let messages = errors.map(\.message).filter { !$0.isEmpty }
+            if !messages.isEmpty { return messages }
+        }
+        return nil
     }
 }
 
@@ -199,6 +223,11 @@ public struct CloudflareAccount: Codable, Equatable, Sendable {
     }
 }
 
+struct RESTErrorEnvelope: Decodable {
+    var success: Bool
+    var errors: [APIMessage]?
+}
+
 struct RESTEnvelope<Result: Decodable>: Decodable {
     var success: Bool
     var errors: [APIMessage]?
@@ -206,7 +235,7 @@ struct RESTEnvelope<Result: Decodable>: Decodable {
 
     func failureMessages(language: AppLanguage) -> [String]? {
         guard !success else { return nil }
-        let messages = (errors ?? []).map(\.text).filter { !$0.isEmpty }
+        let messages = (errors ?? []).map { $0.text(language: language) }.filter { !$0.isEmpty }
         return messages.isEmpty ? [L10n.text(.apiFailed, language: language)] : messages
     }
 }
@@ -215,9 +244,9 @@ struct APIMessage: Decodable {
     var code: Int?
     var message: String?
 
-    var text: String {
+    func text(language: AppLanguage) -> String {
         if let code, let message, !message.isEmpty {
-            return "\(message)（\(code)）"
+            return language.resolved() == .chinese ? "\(message)（\(code)）" : "\(message) (\(code))"
         }
         return message ?? ""
     }

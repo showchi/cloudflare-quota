@@ -189,7 +189,13 @@ final class AppModel {
     private func refreshCurrentConfiguration() async {
         let version = configurationVersion
         let configs = stored.accounts
-        let api = CloudflareAPI(session: api.session, restBase: api.restBase, graphqlURL: api.graphqlURL, language: stored.language)
+        let api = CloudflareAPI(
+            session: api.session,
+            restBase: api.restBase,
+            graphqlURL: api.graphqlURL,
+            language: stored.language,
+            requestTimeout: api.requestTimeout
+        )
         let now = currentDate()
         let bounds = UsageMath.utcDayBounds(containing: now)
 
@@ -245,7 +251,7 @@ final class AppModel {
                         fetchedAt: currentDate()
                     )
                 case .failure(let error):
-                    next[id] = .failed(accountID: id, message: error.localizedDescription, at: now)
+                    next[id] = .failed(accountID: id, message: Self.errorMessage(for: error, language: stored.language), at: now)
                 }
             }
             resolvedIDs = resolved
@@ -374,7 +380,19 @@ final class AppModel {
         let token = draft.token.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective: String?
         if token.isEmpty {
-            effective = draft.isNew ? nil : (try? store.tokens.token(for: draft.id)) ?? nil
+            if draft.isNew {
+                effective = nil
+            } else {
+                do {
+                    effective = try store.tokens.token(for: draft.id)
+                } catch {
+                    tokenVerification = TokenVerification(
+                        succeeded: false,
+                        message: Self.errorMessage(for: error, language: language)
+                    )
+                    return
+                }
+            }
         } else {
             effective = token
         }
@@ -392,7 +410,13 @@ final class AppModel {
         defer {
             if tokenVerificationVersion == version { isVerifyingToken = false }
         }
-        let api = CloudflareAPI(session: api.session, restBase: api.restBase, graphqlURL: api.graphqlURL, language: language)
+        let api = CloudflareAPI(
+            session: api.session,
+            restBase: api.restBase,
+            graphqlURL: api.graphqlURL,
+            language: language,
+            requestTimeout: api.requestTimeout
+        )
         do {
             let accountID = try await api.resolveAccountID(draft.accountID, token: effective)
             guard tokenVerificationVersion == version else { return }
@@ -405,7 +429,7 @@ final class AppModel {
             tokenVerification = TokenVerification(succeeded: true, message: L10n.text(.tokenVerified, language: language))
         } catch {
             guard tokenVerificationVersion == version else { return }
-            tokenVerification = TokenVerification(succeeded: false, message: error.localizedDescription)
+            tokenVerification = TokenVerification(succeeded: false, message: Self.errorMessage(for: error, language: language))
         }
     }
 
@@ -580,6 +604,13 @@ final class AppModel {
             setStatusPublicationError(message)
             scheduleStatusRetry()
         }
+    }
+
+    private static func errorMessage(for error: Error, language: AppLanguage) -> String {
+        if let apiError = error as? CloudflareAPIError {
+            return apiError.localizedDescription(language: language)
+        }
+        return error.localizedDescription
     }
 
 }

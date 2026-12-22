@@ -4,11 +4,24 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode-26.6.0.app/Contents/Developer ]]; then
-  export DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  active_dev="$(xcode-select -p 2>/dev/null || true)"
+  if [[ "$active_dev" != *.app/Contents/Developer || ! -d "$active_dev" ]]; then
+    best_dev=""
+    best_ver=""
+    for candidate in /Applications/Xcode*.app/Contents/Developer(N/); do
+      plist="${candidate%/Contents/Developer}/Contents/Info.plist"
+      ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist" 2>/dev/null || echo 0)"
+      if [[ -z "$best_dev" || "$(printf '%s\n%s\n' "$best_ver" "$ver" | sort -V | tail -1)" == "$ver" ]]; then
+        best_dev="$candidate"
+        best_ver="$ver"
+      fi
+    done
+    if [[ -n "$best_dev" ]]; then
+      export DEVELOPER_DIR="$best_dev"
+    fi
+  fi
 fi
-
-scripts/generate-info-plist.sh
 
 # Check image-generation dependencies before building or replacing existing artifacts.
 if ! python3 -c 'from PIL import Image, ImageDraw, ImageFont' >/dev/null 2>&1; then
@@ -26,7 +39,7 @@ rm -rf "$stage"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/Cloudflare Quota"
 chmod +x "$app/Contents/MacOS/Cloudflare Quota"
-cp "$root/scripts/Info.plist" "$app/Contents/Info.plist"
+scripts/generate-info-plist.sh "$app/Contents/Info.plist"
 cp "$root/assets/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 if [[ ! -d "$resource_bundle" ]]; then
   echo "Missing resource bundle: $resource_bundle" >&2

@@ -27,4 +27,16 @@ final class PanelGeometryTests: XCTestCase {
         XCTAssertEqual(frame.midX, anchor.midX)
         XCTAssertEqual(frame.maxY, anchor.minY - 4)
     }
+
+    func testMenuPanelDismissalHandlesInAppAndExternalWindows() {
+        let panel = NSObject()
+        let statusBar = NSObject()
+        let settingsWindow = NSObject()
+
+        XCTAssertFalse(MenuPanelDismissal.shouldDismiss(panelVisible: false, clickedWindow: settingsWindow, panel: panel, statusBarWindow: statusBar))
+        XCTAssertFalse(MenuPanelDismissal.shouldDismiss(panelVisible: true, clickedWindow: panel, panel: panel, statusBarWindow: statusBar))
+        XCTAssertFalse(MenuPanelDismissal.shouldDismiss(panelVisible: true, clickedWindow: statusBar, panel: panel, statusBarWindow: statusBar))
+        XCTAssertTrue(MenuPanelDismissal.shouldDismiss(panelVisible: true, clickedWindow: settingsWindow, panel: panel, statusBarWindow: statusBar))
+        XCTAssertTrue(MenuPanelDismissal.shouldDismiss(panelVisible: true, clickedWindow: nil, panel: panel, statusBarWindow: statusBar))
+    }
 }

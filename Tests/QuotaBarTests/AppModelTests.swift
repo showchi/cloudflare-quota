@@ -712,6 +712,83 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.menuTitle, "Quota")
         XCTAssertNil(model.suggestedAccountID)
     }
+
+    @MainActor
+    func testVerifyDraftTokenReportsTokenStoreReadErrorsInsteadOfMissingToken() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let id = UUID()
+        let failingTokens = UnreadableTokenStore()
+        let store = AccountStore(fileURL: directory.appendingPathComponent("accounts.json"), tokens: failingTokens)
+        let model = AppModel(store: store, statusURL: directory.appendingPathComponent("status.json"))
+        model.draft = AccountDraft(id: id, isNew: false, name: "home", accountID: "acc", token: "", dailyLimit: 100_000, switchPercent: 75, enabled: true)
+
+        await model.verifyDraftToken()
+
+        XCTAssertEqual(model.tokenVerification?.succeeded, false)
+        XCTAssertEqual(model.tokenVerification?.message, CocoaError(.fileReadNoPermission).localizedDescription)
+        XCTAssertNotEqual(model.tokenVerification?.message, L10n.text(.missingToken, language: model.stored.language))
+    }
+
+    @MainActor
+    func testRefreshAndVerificationUseStoredLanguageForAPIErrors() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = AccountConfig(name: "home", accountID: "")
+        let tokens = MemoryTokenStore([config.id: "token"])
+        let store = AccountStore(fileURL: directory.appendingPathComponent("accounts.json"), tokens: tokens)
+        try store.save(StoredAccounts(accounts: [config], language: .english))
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.protocolClasses = [ModelURLProtocol.self]
+        let model = AppModel(
+            store: store,
+            api: CloudflareAPI(session: URLSession(configuration: sessionConfig), requestTimeout: 13),
+            statusURL: directory.appendingPathComponent("status.json")
+        )
+        var observedTimeouts: [TimeInterval] = []
+        ModelURLProtocol.respond = { request in
+            observedTimeouts.append(request.timeoutInterval)
+            return #"{"success":true,"result":[]}"#
+        }
+        defer { ModelURLProtocol.respond = nil }
+
+        await model.refresh()
+        XCTAssertEqual(model.usages[config.id]?.error, L10n.text(.emptyAccountList, language: .english))
+
+        model.setLanguage(.chinese)
+        model.draft = AccountDraft(id: UUID(), isNew: true, name: "new", accountID: "", token: "token", dailyLimit: 100_000, switchPercent: 75, enabled: true)
+        await model.verifyDraftToken()
+        XCTAssertEqual(model.tokenVerification, TokenVerification(succeeded: false, message: L10n.text(.emptyAccountList, language: .chinese)))
+        XCTAssertEqual(observedTimeouts, [13, 13])
+    }
+
+    @MainActor
+    func testRefreshStampFollowsSelectedLanguage() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let earlier = now.addingTimeInterval(-120)
+        let later = now.addingTimeInterval(180)
+
+        XCTAssertNil(RefreshStamp.relative(from: nil, to: now, language: .chinese))
+        XCTAssertNil(RefreshStamp.relative(from: nil, to: now, language: .english))
+
+        let pastZh = RefreshStamp.relative(from: earlier, to: now, language: .chinese) ?? ""
+        let pastEn = RefreshStamp.relative(from: earlier, to: now, language: .english) ?? ""
+        XCTAssertTrue(pastZh.contains("分钟"), "Expected Chinese relative time, got: \(pastZh)")
+        XCTAssertTrue(pastEn.localizedCaseInsensitiveContains("minute"), "Expected English relative time, got: \(pastEn)")
+        XCTAssertNotEqual(pastZh, pastEn)
+
+        let futureZh = RefreshStamp.relative(from: later, to: now, language: .chinese) ?? ""
+        let futureEn = RefreshStamp.relative(from: later, to: now, language: .english) ?? ""
+        XCTAssertTrue(futureZh.contains("分钟"), "Expected Chinese future relative time, got: \(futureZh)")
+        XCTAssertTrue(futureEn.localizedCaseInsensitiveContains("minute"), "Expected English future relative time, got: \(futureEn)")
+        XCTAssertNotEqual(futureZh, futureEn)
+    }
+}
+
+private struct UnreadableTokenStore: TokenStoring {
+    func token(for accountID: UUID) throws -> String? { throw CocoaError(.fileReadNoPermission) }
+    func save(token: String, for accountID: UUID) throws {}
+    func deleteToken(for accountID: UUID) throws {}
 }
 
 private final class ModelURLProtocol: URLProtocol, @unchecked Sendable {

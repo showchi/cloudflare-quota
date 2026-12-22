@@ -292,14 +292,79 @@ final class CloudflareAPITests: XCTestCase {
         }
     }
 
-    private func makeAPI() -> CloudflareAPI {
+    func testHTTPFailureSurfacesCloudflareErrorMessages() async {
+        StubURLProtocol.responder = { _ in
+            (403, Data(#"{"success":false,"errors":[{"code":9109,"message":"Invalid access token"}]}"#.utf8))
+        }
+        do {
+            _ = try await makeAPI(language: .english).listAccounts(token: "secret")
+            XCTFail("expected an error")
+        } catch let error as CloudflareAPIError {
+            XCTAssertEqual(error, .api(["Invalid access token (9109)"]))
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+
+        StubURLProtocol.responder = { _ in
+            (401, Data(#"{"data":null,"errors":[{"message":"Unauthorized"}]}"#.utf8))
+        }
+        do {
+            _ = try await makeAPI(language: .chinese).usage(accountID: "acc", token: "secret", from: Date(), until: Date())
+            XCTFail("expected an error")
+        } catch let error as CloudflareAPIError {
+            XCTAssertEqual(error, .api(["Unauthorized"]))
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+    }
+
+    func testRequestUsesConfiguredTimeout() async throws {
+        var observedTimeouts: [String: TimeInterval] = [:]
+        StubURLProtocol.responder = { request in
+            observedTimeouts[request.httpMethod ?? ""] = request.timeoutInterval
+            if request.httpMethod == "POST" {
+                return (200, Data(#"{"data":{"viewer":{"accounts":[{"workersInvocationsAdaptive":[],"pagesFunctionsInvocationsAdaptiveGroups":[]}]}}}"#.utf8))
+            }
+            return (200, Data(#"{"success":true,"errors":[],"result":[]}"#.utf8))
+        }
+        let api = makeAPI(requestTimeout: 12)
+        _ = try await api.listAccounts(token: "secret")
+        _ = try await api.usage(accountID: "acc", token: "secret", from: Date(), until: Date())
+        XCTAssertEqual(observedTimeouts["GET"], 12)
+        XCTAssertEqual(observedTimeouts["POST"], 12)
+    }
+
+    func testErrorLocalizedDescriptionFollowsExplicitLanguage() {
+        XCTAssertEqual(
+            CloudflareAPIError.httpStatus(403).localizedDescription(language: .english),
+            L10n.format(.httpFailed, 403, language: .english)
+        )
+        XCTAssertEqual(
+            CloudflareAPIError.httpStatus(403).localizedDescription(language: .chinese),
+            L10n.format(.httpFailed, 403, language: .chinese)
+        )
+        XCTAssertEqual(
+            CloudflareAPIError.api(["A", "B"]).localizedDescription(language: .english),
+            "A; B"
+        )
+        XCTAssertEqual(
+            CloudflareAPIError.api(["A", "B"]).localizedDescription(language: .chinese),
+            "A；B"
+        )
+    }
+
+    private func makeAPI(
+        language: AppLanguage = .chinese,
+        requestTimeout: TimeInterval = CloudflareAPI.defaultRequestTimeout
+    ) -> CloudflareAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
         return CloudflareAPI(
             session: URLSession(configuration: configuration),
             restBase: URL(string: "https://example.test/client/v4")!,
             graphqlURL: URL(string: "https://example.test/client/v4/graphql")!,
-            language: .chinese
+            language: language,
+            requestTimeout: requestTimeout
         )
     }
 }

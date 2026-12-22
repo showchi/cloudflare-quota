@@ -16,12 +16,14 @@ struct MenuPanel: View {
                 Spacer()
                 TimelineView(.periodic(from: .now, by: 15)) { context in
                     VStack(alignment: .trailing, spacing: 2) {
-                        if let relative = RefreshStamp.relative(from: model.lastRefreshedAt, to: context.date) {
+                        if let relative = RefreshStamp.relative(from: model.lastRefreshedAt, to: context.date, language: model.stored.language) {
                             Text(L10n.format(.lastRefreshed, relative, language: model.stored.language))
                         } else {
                             Text(L10n.text(.notRefreshedYet, language: model.stored.language))
                         }
-                        Text(L10n.format(.resetsRelative, model.resetsAt.formatted(.relative(presentation: .numeric)), language: model.stored.language))
+                        if let resets = RefreshStamp.relative(from: model.resetsAt, to: context.date, language: model.stored.language) {
+                            Text(L10n.format(.resetsRelative, resets, language: model.stored.language))
+                        }
                     }
                 }
                 .font(.caption)
@@ -98,16 +100,20 @@ struct MenuPanel: View {
 
 @MainActor
 enum RefreshStamp {
-    private static let relativeFormatter: RelativeDateTimeFormatter = {
+    private static let chineseFormatter = makeFormatter(locale: L10n.locale(.chinese))
+    private static let englishFormatter = makeFormatter(locale: L10n.locale(.english))
+
+    private static func makeFormatter(locale: Locale) -> RelativeDateTimeFormatter {
         let formatter = RelativeDateTimeFormatter()
-        formatter.locale = .autoupdatingCurrent
+        formatter.locale = locale
         return formatter
-    }()
+    }
 
     /// A relative age such as "3 minutes ago"; the caller's timeline recomputes it.
-    static func relative(from date: Date?, to now: Date) -> String? {
+    static func relative(from date: Date?, to now: Date, language: AppLanguage = .system) -> String? {
         guard let date else { return nil }
-        return relativeFormatter.localizedString(for: date, relativeTo: now)
+        let formatter = language.resolved() == .chinese ? chineseFormatter : englishFormatter
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 }
 

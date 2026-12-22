@@ -42,6 +42,22 @@ struct QuotaBarApp: App {
     }
 }
 
+enum MenuPanelDismissal {
+    static func shouldDismiss(
+        panelVisible: Bool,
+        clickedWindow: AnyObject?,
+        panel: AnyObject?,
+        statusBarWindow: AnyObject?
+    ) -> Bool {
+        guard panelVisible else { return false }
+        if let clickedWindow {
+            if let panel, clickedWindow === panel { return false }
+            if let statusBarWindow, clickedWindow === statusBarWindow { return false }
+        }
+        return true
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = AppModel()
@@ -65,11 +81,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.panel?.orderOut(nil)
             self?.tracePanelEvent("global-mouse-down-finished", event: event)
         }
-        if tracePanelEvents {
-            localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]) { [weak self] event in
-                self?.tracePanelEvent("local-mouse", event: event)
-                return event
+        let localMask: NSEvent.EventTypeMask = tracePanelEvents
+            ? [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp]
+            : [.leftMouseDown, .rightMouseDown]
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: localMask) { [weak self] event in
+            guard let self else { return event }
+            self.tracePanelEvent("local-mouse", event: event)
+            if (event.type == .leftMouseDown || event.type == .rightMouseDown),
+               MenuPanelDismissal.shouldDismiss(
+                   panelVisible: self.panel?.isVisible == true,
+                   clickedWindow: event.window,
+                   panel: self.panel,
+                   statusBarWindow: self.statusItem?.button?.window
+               ) {
+                self.panel?.orderOut(nil)
+                self.tracePanelEvent("local-mouse-down-closed", event: event)
             }
+            return event
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.keyCode == 53 /* esc */, self.panel?.isVisible == true else { return event }
@@ -150,7 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.showSettings()
         }, maximumHeight: max(1, visibleFrame.height - 8), onLayoutInvalid: { [weak self] in
             // Measured content height arrives after layout; resize the panel off-cycle.
-            DispatchQueue.main.async { self?.updatePanelLayout() }
+            DispatchQueue.main.async {
+                guard let self, self.panel?.isVisible == true else { return }
+                self.updatePanelLayout()
+            }
         })
         let view = hosting ?? NSHostingView(rootView: root)
         view.rootView = root

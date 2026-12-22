@@ -95,7 +95,7 @@ public enum L10n {
         String(format: text(key, language: language), locale: locale(language), arguments: arguments)
     }
 
-    private static func locale(_ language: AppLanguage) -> Locale {
+    public static func locale(_ language: AppLanguage) -> Locale {
         language.resolved() == .chinese ? Locale(identifier: "zh_CN") : Locale(identifier: "en_US")
     }
 

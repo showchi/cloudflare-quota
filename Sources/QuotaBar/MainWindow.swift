@@ -155,7 +155,7 @@ struct MainWindow: View {
     }
 
     private func refreshStamp(at now: Date) -> String {
-        guard let relative = RefreshStamp.relative(from: model.lastRefreshedAt, to: now) else {
+        guard let relative = RefreshStamp.relative(from: model.lastRefreshedAt, to: now, language: model.stored.language) else {
             return L10n.text(.notRefreshedYet, language: model.stored.language)
         }
         return L10n.format(.lastRefreshed, relative, language: model.stored.language)
