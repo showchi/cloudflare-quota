@@ -4,6 +4,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+headless=0
+if [[ "${CI:-}" == "true" || "${CI:-}" == "1" || "${HEADLESS:-}" == "1" || "${1:-}" == "--headless" ]]; then
+  headless=1
+fi
+
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   active_dev="$(xcode-select -p 2>/dev/null || true)"
   if [[ "$active_dev" != *.app/Contents/Developer || ! -d "$active_dev" ]]; then
@@ -24,9 +29,11 @@ if [[ -z "${DEVELOPER_DIR:-}" ]]; then
 fi
 
 # Check image-generation dependencies before building or replacing existing artifacts.
-if ! python3 -c 'from PIL import Image, ImageDraw, ImageFont' >/dev/null 2>&1; then
-  echo "Missing Pillow. Install scripts/requirements.txt in a Python virtual environment before packaging." >&2
-  exit 1
+if [[ "$headless" -eq 0 ]]; then
+  if ! python3 -c 'from PIL import Image, ImageDraw, ImageFont' >/dev/null 2>&1; then
+    echo "Missing Pillow. Install scripts/requirements.txt in a Python virtual environment before packaging." >&2
+    exit 1
+  fi
 fi
 
 swift build -c release
@@ -52,6 +59,22 @@ codesign --force --sign - "$app"
 # The window shows the app on the left and Applications on the right.
 ln -sfn /Applications "$stage/Applications"
 
+rm -f "$root/dist/CloudflareQuota.dmg"
+
+if [[ "$headless" -eq 1 ]]; then
+  hdiutil create \
+    -volname "Cloudflare Quota" \
+    -srcfolder "$stage" \
+    -fs HFS+ \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    -ov \
+    "$root/dist/CloudflareQuota.dmg" >/dev/null
+  rm -rf "$stage"
+  echo "dist/CloudflareQuota.dmg"
+  exit 0
+fi
+
 background="$root/assets/dmg-background.png"
 python3 "$root/scripts/make-dmg-background.py"
 
@@ -61,7 +84,7 @@ if [[ -d "$mount" ]]; then
 fi
 
 rw="$root/dist/CloudflareQuota-rw.dmg"
-rm -f "$rw" "$root/dist/CloudflareQuota.dmg"
+rm -f "$rw"
 hdiutil create \
   -volname "Cloudflare Quota" \
   -srcfolder "$stage" \
